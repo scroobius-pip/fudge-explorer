@@ -560,42 +560,37 @@ test("rejects malformed Explorer phase requests before querying", async () => {
   assert.equal(calls, 0);
 });
 
+/** The named_font_similarity operation's columns, as the API worker returns them. */
+const NAMED_SIMILARITY_HEADERS = [
+  "rank", "target_family", "family_id", "family_name",
+  "designer_id", "designer_name", "designer_url", "vendor_id", "vendor_name", "vendor_url",
+  "content_sha256", "face_index", "variation_coordinates",
+  "visual_distance", "metric_distance", "common_glyphs",
+  "monospace_mismatch", "italic_mismatch", "generic_class",
+  "license_expression", "license_status", "license_url",
+  "eligible_for_free_alternatives", "license_asserted_at",
+  "agent_licence_kind", "agent_licence_party", "agent_licence_url",
+  "agent_licence_checked_at",
+];
+
+function namedSimilarityRow(overrides) {
+  const values = {
+    rank: 1, target_family: "Inter", family_id: 1692, family_name: "Open Runde",
+    face_index: 0, variation_coordinates: bytes(0), visual_distance: 0.003,
+    metric_distance: 0.0013, common_glyphs: 88, monospace_mismatch: false,
+    italic_mismatch: false, ...overrides,
+  };
+  return NAMED_SIMILARITY_HEADERS.map((name) => values[name] ?? null);
+}
+
 test("serves exact-ID font similarity through a bounded route", async () => {
   let forwarded;
   const env = serviceEnv(async (request) => {
     forwarded = await request.json();
     return queryResponse(
+      NAMED_SIMILARITY_HEADERS,
       [
-        "rank",
-        "target_family_id",
-        "target_family_name",
-        "family_id",
-        "family_name",
-        "content_sha256",
-        "face_index",
-        "variation_coordinates",
-        "visual_distance",
-        "metric_distance",
-        "common_glyphs",
-        "monospace_mismatch",
-        "italic_mismatch",
-      ],
-      [
-        [
-          1,
-          109,
-          "Inter",
-          1692,
-          "Open Runde",
-          bytes(32),
-          0,
-          bytes(0),
-          0.003,
-          0.0013,
-          88,
-          false,
-          false,
-        ],
+        namedSimilarityRow({ content_sha256: bytes(32) }),
       ],
     );
   });
@@ -609,7 +604,8 @@ test("serves exact-ID font similarity through a bounded route", async () => {
   const body = await response.json();
 
   assert.equal(response.status, 200);
-  assert.match(forwarded.script, /selected = \$family_id/);
+  assert.equal(forwarded.script, "::fudge named_font_similarity");
+  assert.deepEqual(Object.keys(forwarded.parameters).sort(), ["family_id", "result_limit"]);
   assert.equal(forwarded.parameters.family_id, 109);
   assert.equal(forwarded.parameters.result_limit, 6);
   assert.equal(forwarded.expectedGeneration, undefined);
@@ -639,40 +635,42 @@ test("serves exact-ID font similarity through a bounded route", async () => {
   });
 });
 
+test("serves captured-font similarity through the shared managed operation", async () => {
+  let forwarded;
+  const headers = [
+    "rank", "target_family", "family_id", "family_name", "content_sha256", "face_index",
+    "variation_coordinates", "visual_distance", "metric_distance", "common_glyphs",
+    "monospace_mismatch", "italic_mismatch", "generic_class", "license_expression",
+  ];
+  const env = serviceEnv(async (request) => {
+    forwarded = await request.json();
+    return queryResponse(headers, [
+      [1, "BtSans", 1692, "Open Runde", bytes(32), 0, bytes(0), 0.003, 0.0013, 88, false, false, "sans", null],
+    ]);
+  });
+  const response = await worker.fetch(
+    new Request(
+      "https://proxy.test/v1/similar-captured-fonts?captureId=10473&observationIndex=0&generation=77&limit=6",
+    ),
+    env,
+  );
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(forwarded.script, "::fudge captured_font_similarity");
+  assert.deepEqual(forwarded.parameters, { capture_id: 10473, observation_index: 0, result_limit: 6 });
+  assert.equal(body.target.familyName, "BtSans");
+  assert.equal(body.results[0].familyId, 1692);
+  assert.equal(body.results[0].familyName, "Open Runde");
+  assert.equal(body.results[0].commonGlyphs, 88);
+});
+
 test("fails closed when font similarity omits an exact preview identity", async () => {
   const env = serviceEnv(async () =>
     queryResponse(
+      NAMED_SIMILARITY_HEADERS,
       [
-        "rank",
-        "target_family_id",
-        "target_family_name",
-        "family_id",
-        "family_name",
-        "content_sha256",
-        "face_index",
-        "variation_coordinates",
-        "visual_distance",
-        "metric_distance",
-        "common_glyphs",
-        "monospace_mismatch",
-        "italic_mismatch",
-      ],
-      [
-        [
-          1,
-          109,
-          "Inter",
-          1692,
-          "Open Runde",
-          bytes(31),
-          0,
-          bytes(0),
-          0.003,
-          0.0013,
-          88,
-          false,
-          false,
-        ],
+        namedSimilarityRow({ content_sha256: bytes(31) }),
       ],
     ),
   );
