@@ -41,10 +41,6 @@ const INTERNAL_SEMANTIC_TEXT_URL =
   "https://fudge.internal/v1/internal/corpus/semantic-search/text";
 const INTERNAL_SEMANTIC_IMAGE_URL =
   "https://fudge.internal/v1/internal/corpus/semantic-search/image";
-const MAX_REQUEST_BYTES = 96 * 1024;
-const MAX_SCRIPT_BYTES = 32 * 1024;
-const MAX_ROWS = 2_000;
-const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_SEMANTIC_TEXT_BYTES = 2 * 1024;
 const MAX_SEMANTIC_IMAGE_BYTES = 4 * 1024 * 1024;
 const SEMANTIC_RESULT_LIMIT = 100;
@@ -109,23 +105,14 @@ export default {
       url.pathname === EXPLORER_SUGGESTIONS_PATH ||
       url.pathname === SEMANTIC_TEXT_PATH ||
       url.pathname === SEMANTIC_IMAGE_PATH;
-    const allowedMethods =
-      url.pathname === QUERY_PATH
-        ? "GET, POST, OPTIONS"
-        : postOnly
-          ? "POST, OPTIONS"
-          : "GET, OPTIONS";
-    if (
-      (url.pathname === QUERY_PATH &&
-        request.method !== "GET" &&
-        request.method !== "POST") ||
-      (postOnly && request.method !== "POST") ||
-      (url.pathname !== QUERY_PATH && !postOnly && request.method !== "GET")
-    ) {
+    // Every route runs its own fixed queries. None accepts a script: this
+    // Worker is public, and its service binding can read the whole corpus.
+    const method = postOnly ? "POST" : "GET";
+    if (request.method !== method) {
       return json(
         { error: "method_not_allowed" },
         405,
-        { Allow: allowedMethods },
+        { Allow: `${method}, OPTIONS` },
         request,
         env,
       );
@@ -181,144 +168,94 @@ export default {
     if (url.pathname === FAMILY_FONT_USAGE_PATH) {
       return familyFontUsage(url, request, env);
     }
-    if (request.method === "GET") {
-      const phase = url.searchParams.get("phase");
-      if (phase === null) {
-        return json(
-          { error: "explorer_phase_required" },
-          400,
-          {},
-          request,
-          env,
-        );
-      }
-      if (phase !== "bootstrap" && phase !== "details") {
-        return json({ error: "invalid_explorer_phase" }, 400, {}, request, env);
-      }
-      if (phase === "bootstrap" && hasUnknownParameters(url, ["phase"])) {
-        return json({ error: "invalid_explorer_phase" }, 400, {}, request, env);
-      }
-      if (
-        phase === "details" &&
-        hasUnknownParameters(url, ["phase", "generation"])
-      ) {
-        return json({ error: "invalid_explorer_phase" }, 400, {}, request, env);
-      }
-      const generation =
-        phase === "details"
-          ? positiveQueryInteger(url.searchParams.get("generation"))
-          : null;
-      if (phase === "details" && !generation) {
-        return json({ error: "invalid_explorer_phase" }, 400, {}, request, env);
-      }
+    const phase = url.searchParams.get("phase");
+    if (phase === null) {
+      return json(
+        { error: "explorer_phase_required" },
+        400,
+        {},
+        request,
+        env,
+      );
+    }
+    if (phase !== "bootstrap" && phase !== "details") {
+      return json({ error: "invalid_explorer_phase" }, 400, {}, request, env);
+    }
+    if (phase === "bootstrap" && hasUnknownParameters(url, ["phase"])) {
+      return json({ error: "invalid_explorer_phase" }, 400, {}, request, env);
+    }
+    if (
+      phase === "details" &&
+      hasUnknownParameters(url, ["phase", "generation"])
+    ) {
+      return json({ error: "invalid_explorer_phase" }, 400, {}, request, env);
+    }
+    const generation =
+      phase === "details"
+        ? positiveQueryInteger(url.searchParams.get("generation"))
+        : null;
+    if (phase === "details" && !generation) {
+      return json({ error: "invalid_explorer_phase" }, 400, {}, request, env);
+    }
 
-      if (env.CORPUS_ARTIFACTS) {
-        try {
-          let artifact = await readCorpusArtifact(
+    if (env.CORPUS_ARTIFACTS) {
+      try {
+        let artifact = await readCorpusArtifact(
+          env,
+          phase,
+          generation,
+          request,
+        );
+        if (!artifact) {
+          await refreshCorpusArtifacts(env);
+          artifact = await readCorpusArtifact(
             env,
             phase,
             generation,
             request,
           );
-          if (!artifact) {
-            await refreshCorpusArtifacts(env);
-            artifact = await readCorpusArtifact(
-              env,
-              phase,
-              generation,
-              request,
-            );
-          }
-          if (artifact) return artifact;
-        } catch (error) {
-          console.error("Explorer artifact read failed", error);
         }
-      }
-
-      try {
-        const bundle =
-          phase === "bootstrap"
-            ? await loadBootstrap(env)
-            : await loadDetails(env, generation);
-        return json(
-          bundle,
-          200,
-          {
-            "cache-control":
-              phase === "bootstrap"
-                ? BOOTSTRAP_CACHE_CONTROL
-                : "private, max-age=300",
-            "x-fudge-corpus-generation": String(
-              bundle.data.observed_generation,
-            ),
-            "x-fudge-corpus-source": "live",
-          },
-          request,
-          env,
-        );
+        if (artifact) return artifact;
       } catch (error) {
-        const status = error?.status === 409 ? 409 : 502;
-        return json(
-          {
-            error:
-              status === 409
-                ? "corpus_generation_changed"
-                : "explorer_bundle_failed",
-            detail:
-              error instanceof Error
-                ? error.message
-                : "Bundle construction failed",
-          },
-          status,
-          {},
-          request,
-          env,
-        );
+        console.error("Explorer artifact read failed", error);
       }
     }
 
-    const contentLength = Number(request.headers.get("content-length"));
-    if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BYTES) {
-      return json({ error: "request_too_large" }, 413, {}, request, env);
-    }
-
-    const text = await request.text();
-    if (encoder.encode(text).byteLength > MAX_REQUEST_BYTES) {
-      return json({ error: "request_too_large" }, 413, {}, request, env);
-    }
-
-    let body;
     try {
-      body = JSON.parse(text);
-    } catch {
-      return json({ error: "invalid_json" }, 400, {}, request, env);
-    }
-
-    const query = validateQuery(body);
-    if (query.error) return json({ error: query.error }, 400, {}, request, env);
-
-    try {
-      const response = await env.FUDGE_SERVICE.fetch(
-        new Request(INTERNAL_QUERY_URL, {
-          method: "POST",
-          headers: {
-            accept: "application/json",
-            "content-type": "application/json",
-          },
-          body: JSON.stringify(query.value),
-        }),
-      );
-      const headers = new Headers(response.headers);
-      applyCors(headers, request, env);
-      return new Response(response.body, {
-        status: response.status,
-        statusText: response.statusText,
-        headers,
-      });
-    } catch {
+      const bundle =
+        phase === "bootstrap"
+          ? await loadBootstrap(env)
+          : await loadDetails(env, generation);
       return json(
-        { error: "corpus_service_unavailable" },
-        503,
+        bundle,
+        200,
+        {
+          "cache-control":
+            phase === "bootstrap"
+              ? BOOTSTRAP_CACHE_CONTROL
+              : "private, max-age=300",
+          "x-fudge-corpus-generation": String(
+            bundle.data.observed_generation,
+          ),
+          "x-fudge-corpus-source": "live",
+        },
+        request,
+        env,
+      );
+    } catch (error) {
+      const status = error?.status === 409 ? 409 : 502;
+      return json(
+        {
+          error:
+            status === 409
+              ? "corpus_generation_changed"
+              : "explorer_bundle_failed",
+          detail:
+            error instanceof Error
+              ? error.message
+              : "Bundle construction failed",
+        },
+        status,
         {},
         request,
         env,
@@ -2245,80 +2182,6 @@ function familyFontUsageError(error, request, env) {
     request,
     env,
   );
-}
-
-function validateQuery(value) {
-  if (!isRecord(value)) return { error: "invalid_query" };
-  const allowed = new Set([
-    "contractVersion",
-    "script",
-    "parameters",
-    "expectedGeneration",
-    "limits",
-  ]);
-  if (Object.keys(value).some((key) => !allowed.has(key))) {
-    return { error: "invalid_query" };
-  }
-  if (
-    value.contractVersion !== undefined &&
-    value.contractVersion !== QUERY_CONTRACT_VERSION
-  ) {
-    return { error: "unsupported_contract" };
-  }
-  if (
-    typeof value.script !== "string" ||
-    value.script.length === 0 ||
-    encoder.encode(value.script).byteLength > MAX_SCRIPT_BYTES
-  ) {
-    return { error: "invalid_query" };
-  }
-  if (value.parameters !== undefined && !isRecord(value.parameters)) {
-    return { error: "invalid_query" };
-  }
-  if (
-    value.expectedGeneration !== undefined &&
-    !Number.isSafeInteger(value.expectedGeneration)
-  ) {
-    return { error: "invalid_query" };
-  }
-  if (value.limits !== undefined && !isRecord(value.limits)) {
-    return { error: "invalid_query" };
-  }
-  if (
-    value.limits &&
-    Object.keys(value.limits).some(
-      (key) => !["maxRows", "maxBytes"].includes(key),
-    )
-  ) {
-    return { error: "invalid_query" };
-  }
-
-  const maxRows = boundedInteger(value.limits?.maxRows, 2_000, MAX_ROWS);
-  const maxBytes = boundedInteger(
-    value.limits?.maxBytes,
-    512 * 1024,
-    MAX_BYTES,
-  );
-  if (maxRows === null || maxBytes === null) return { error: "invalid_limits" };
-
-  return {
-    value: {
-      script: value.script,
-      parameters: value.parameters ?? {},
-      ...(value.expectedGeneration === undefined
-        ? {}
-        : { expectedGeneration: value.expectedGeneration }),
-      maxRows,
-      maxBytes,
-    },
-  };
-}
-
-function boundedInteger(value, fallback, maximum) {
-  if (value === undefined) return fallback;
-  return Number.isSafeInteger(value) && value > 0 && value <= maximum
-    ? value
-    : null;
 }
 
 function isRecord(value) {

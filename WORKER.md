@@ -2,36 +2,16 @@
 
 This Worker serves the Fudge Explorer UI and forwards bounded, immutable CozoDB
 reads to the existing same-account `FudgeInternal` service entrypoint. It does
-not hold Mnestic credentials. The Explorer and its bounded read-only query
-endpoint are public and require no authentication.
+not hold Mnestic credentials. The Explorer is public and requires no
+authentication, so every route runs its own fixed queries and none accepts a
+script from the visitor: the service binding can read the whole corpus. Custom
+queries go through Fudge's authenticated `query_fudge` tool.
 
 Build and deploy:
 
 ```sh
 npm run deploy
 ```
-
-Request:
-
-```http
-POST /v1/query
-Content-Type: application/json
-
-{
-  "contractVersion": "mnestic-query-v1",
-  "script": "?[id] := *capture{id} :limit 10",
-  "parameters": {},
-  "expectedGeneration": 70524,
-  "limits": {
-    "maxRows": 2000,
-    "maxBytes": 2097152
-  }
-}
-```
-
-The response is the unchanged Mnestic query result. Callers must treat
-`truncated: true` as incomplete and carry `observedGeneration` into
-`expectedGeneration` for related follow-up reads.
 
 `GET /v1/query` returns an Explorer bundle assembled from live queries. Its
 catalogue projections are deliberately not fenced to one corpus generation, so

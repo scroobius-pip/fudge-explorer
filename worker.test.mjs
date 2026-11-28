@@ -34,59 +34,6 @@ test("proxies capture media through the Explorer origin", async (t) => {
   assert.equal(await response.text(), "image-bytes");
 });
 
-test("forwards a bounded query through the private Fudge service", async () => {
-  let forwarded;
-  const env = {
-    FUDGE_SERVICE: {
-      async fetch(request) {
-        forwarded = {
-          url: request.url,
-          method: request.method,
-          body: await request.json(),
-        };
-        return Response.json({
-          id: 1,
-          observedGeneration: 77,
-          result: { headers: ["id"], rows: [[42]] },
-          returnedRows: 1,
-          truncated: false,
-          contractVersion: "mnestic-query-v1",
-        });
-      },
-    },
-  };
-  const response = await worker.fetch(
-    queryRequest({
-      contractVersion: "mnestic-query-v1",
-      script: "?[id] := *capture{id}",
-      parameters: { capture_id: 42 },
-      expectedGeneration: 77,
-      limits: { maxRows: 12, maxBytes: 16_384 },
-    }),
-    env,
-  );
-
-  assert.equal(response.status, 200);
-  assert.deepEqual(forwarded, {
-    url: "https://fudge.internal/v1/internal/corpus/query",
-    method: "POST",
-    body: {
-      script: "?[id] := *capture{id}",
-      parameters: { capture_id: 42 },
-      expectedGeneration: 77,
-      maxRows: 12,
-      maxBytes: 16_384,
-    },
-  });
-  assert.deepEqual(await response.json(), {
-    id: 1,
-    observedGeneration: 77,
-    result: { headers: ["id"], rows: [[42]] },
-    returnedRows: 1,
-    truncated: false,
-    contractVersion: "mnestic-query-v1",
-  });
-});
 test("returns up to one hundred public semantic matches", async () => {
   let forwarded;
   const rows = Array.from({ length: 100 }, (_, index) => [
@@ -144,66 +91,45 @@ test("returns up to one hundred public semantic matches", async () => {
   assert.equal(body.results[99].captureId, 100);
 });
 
-test("applies safe defaults without changing the script", async () => {
-  let forwardedBody;
-  const env = {
-    FUDGE_SERVICE: {
-      async fetch(request) {
-        forwardedBody = await request.json();
-        return Response.json({ ok: true });
-      },
-    },
-  };
-  const script = "?[origin] := *domain{origin}";
-  const response = await worker.fetch(queryRequest({ script }), env);
-
-  assert.equal(response.status, 200);
-  assert.deepEqual(forwardedBody, {
-    script,
-    parameters: {},
-    maxRows: 2_000,
-    maxBytes: 512 * 1024,
-  });
-});
-
-test("rejects malformed and over-bounded requests before the service binding", async () => {
+test("never runs a script sent by the visitor", async () => {
   let calls = 0;
   const env = {
     FUDGE_SERVICE: {
       fetch: async () => {
         calls += 1;
+        return Response.json({});
       },
     },
   };
-  const cases = [
-    [{}, 400, "invalid_query"],
-    [{ script: "?[id] := *capture{id}", parameters: [] }, 400, "invalid_query"],
-    [
-      { script: "?[id] := *capture{id}", limits: { maxRows: 2_001 } },
-      400,
-      "invalid_limits",
-    ],
-    [{ script: "?[id] := *capture{id}", extra: true }, 400, "invalid_query"],
-    [
-      { contractVersion: "mnestic-query-v2", script: "?[id] := *capture{id}" },
-      400,
-      "unsupported_contract",
-    ],
-  ];
+  const body = JSON.stringify({ script: "?[id] := *capture{id}" });
 
-  for (const [body, status, error] of cases) {
-    const response = await worker.fetch(queryRequest(body), env);
-    assert.equal(response.status, status);
-    assert.deepEqual(await response.json(), { error });
+  for (const path of ["/v1/query", "/v1/query?phase=bootstrap"]) {
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      const response = await worker.fetch(
+        new Request(`https://proxy.test${path}`, {
+          method,
+          headers: { "content-type": "application/json" },
+          body,
+        }),
+        env,
+      );
+      assert.equal(response.status, 405);
+      assert.equal(response.headers.get("allow"), "GET, OPTIONS");
+    }
   }
+  const inUrl = await worker.fetch(
+    new Request(
+      `https://proxy.test/v1/query?phase=bootstrap&script=${encodeURIComponent("?[id] := *capture{id}")}`,
+    ),
+    env,
+  );
+  assert.equal(inUrl.status, 400);
   assert.equal(calls, 0);
 });
 
 test("fails closed when the private service binding is absent", async () => {
   const response = await worker.fetch(
-    queryRequest({
-      script: "?[id] := *capture{id}",
-    }),
+    new Request("https://proxy.test/v1/query?phase=bootstrap"),
     {},
   );
 
@@ -1499,16 +1425,6 @@ test("rejects malformed evidence requests before querying", async () => {
   }
   assert.equal(calls, 0);
 });
-
-function queryRequest(body) {
-  return new Request("https://proxy.test/v1/query", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
-}
 
 function serviceEnv(fetch) {
   return { FUDGE_SERVICE: { fetch } };
