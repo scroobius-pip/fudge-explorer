@@ -10,13 +10,11 @@ import {
 import { FAMILY_FONT_SOURCE_QUERY } from "./font-source-query.js";
 import {
   CAPTURED_FONT_DETAIL_QUERY,
-  CAPTURED_FONT_SIMILARITY_QUERY,
   CAPTURED_FONT_STATUS_QUERY,
   CONFIRMED_FAMILY_USAGE_QUERY,
 } from "./captured-font-queries.js";
 import {
   CAPTURE_SIMILARITY_TARGET_QUERY,
-  FONT_SIMILARITY_QUERY,
   captureSimilarityQuery,
 } from "./similarity-queries.js";
 
@@ -1159,13 +1157,12 @@ async function capturedFontSimilarity(url, request, env) {
   try {
     return await runCurrentCorpusOperation(async () => {
       const response = await queryCorpus(env, {
-        script: CAPTURED_FONT_SIMILARITY_QUERY,
+        // The API worker's managed operation: the one captured-font similarity query.
+        script: "::fudge captured_font_similarity",
         parameters: {
           capture_id: captureId,
           observation_index: observationIndex,
           result_limit: limit,
-          default_coordinates: { $type: "bytes", base64: "" },
-          default_axis_evidence: { $type: "bytes", base64: "" },
         },
         maxRows: limit,
         maxBytes: 512 * 1024,
@@ -1185,7 +1182,7 @@ async function capturedFontSimilarity(url, request, env) {
         "monospace_mismatch",
         "italic_mismatch",
       ];
-      const rows = checkedRows(response, headers, observedGeneration);
+      const rows = projectedRows(response, headers, observedGeneration);
       if (!rows.every(validCapturedFontSimilarityRow)) {
         throw new Error("Corpus captured font similarity response was invalid");
       }
@@ -1292,12 +1289,11 @@ async function fontSimilarity(url, request, env) {
   try {
     return await runCurrentCorpusOperation(async () => {
       const response = await queryCorpus(env, {
-        script: FONT_SIMILARITY_QUERY,
+        // The API worker's managed operation: the same named-family similarity MCP and the site use.
+        script: "::fudge named_font_similarity",
         parameters: {
           family_id: familyId,
           result_limit: limit,
-          default_coordinates: { $type: "bytes", base64: "" },
-          default_axis_evidence: { $type: "bytes", base64: "" },
         },
         maxRows: limit,
         maxBytes: 512 * 1024,
@@ -1305,8 +1301,7 @@ async function fontSimilarity(url, request, env) {
       const observedGeneration = response.observedGeneration;
       const headers = [
         "rank",
-        "target_family_id",
-        "target_family_name",
+        "target_family",
         "family_id",
         "family_name",
         "content_sha256",
@@ -1318,7 +1313,10 @@ async function fontSimilarity(url, request, env) {
         "monospace_mismatch",
         "italic_mismatch",
       ];
-      const rows = checkedRows(response, headers, observedGeneration);
+      // The operation names the target family; its id is the one requested.
+      const rows = projectedRows(response, headers, observedGeneration).map(
+        ([rank, targetFamilyName, ...rest]) => [rank, familyId, targetFamilyName, ...rest],
+      );
       if (!rows.every(validFontSimilarityRow)) {
         throw new Error("Corpus font similarity response was invalid");
       }
@@ -1706,6 +1704,25 @@ function isCorpusGenerationChanged(error) {
   return Boolean(
     error?.status === 409 && error?.code === "corpus_generation_changed",
   );
+}
+
+/** A complete response's rows, reduced to `headers` (each present) in that order. */
+function projectedRows(response, headers, generation) {
+  const names = response?.result?.headers;
+  if (
+    !response ||
+    !Array.isArray(names) ||
+    response.observedGeneration !== generation ||
+    response.truncated !== false ||
+    response.returnedRows !== response.result?.rows?.length
+  ) {
+    throw new Error("Corpus similarity response was incomplete or invalid");
+  }
+  const positions = headers.map((name) => names.indexOf(name));
+  if (positions.some((position) => position < 0)) {
+    throw new Error("Corpus similarity response was incomplete or invalid");
+  }
+  return response.result.rows.map((row) => positions.map((position) => row[position]));
 }
 
 function checkedRows(response, headers, generation) {
