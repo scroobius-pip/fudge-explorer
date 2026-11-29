@@ -411,9 +411,9 @@ async function captureDescriptor(url, request, env) {
   *capture{id: capture_id, page_id, title, screenshot_width_px: image_width, screenshot_height_px: image_height},
   capture_id == $capture_id, *page{id: page_id, domain_id, path}, *domain{id: domain_id, origin}
 :limit 1`,
-      parameters: {capture_id:captureId}, expectedGeneration:generation, maxRows:1, maxBytes:32*1024,
+      parameters: {capture_id:captureId}, maxRows:1, maxBytes:32*1024,
     });
-    if (response.truncated || response.observedGeneration !== generation
+    if (response.truncated || !Number.isSafeInteger(response.observedGeneration) || response.observedGeneration < 1
       || response.result.headers.join(",") !== "capture_id,title,origin,path,image_width,image_height") throw Error("Invalid descriptor");
     const row = response.result.rows[0];
     if (!row) return json({error:"capture_not_found"},404,{},request,env);

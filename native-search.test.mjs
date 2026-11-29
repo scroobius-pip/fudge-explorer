@@ -83,13 +83,13 @@ test("cancels an oversized streamed search body before calling the corpus", asyn
   assert.equal(calls, 0);
 });
 
-test("loads an exact focus descriptor under the requested native generation",async()=>{
+test("loads an exact focus descriptor from the current corpus, whichever generation the page loaded",async()=>{
   let query;
   const response=await worker.fetch(new Request("https://proxy.test/v1/capture?captureId=4731&generation=77"),env(async req=>{
-    query=await req.json();return Response.json({observedGeneration:77,truncated:false,result:{headers:["capture_id","title","origin","path","image_width","image_height"],rows:[[4731,item.title,item.origin,item.path,1440,900]]}});
+    query=await req.json();return Response.json({observedGeneration:78,truncated:false,result:{headers:["capture_id","title","origin","path","image_width","image_height"],rows:[[4731,item.title,item.origin,item.path,1440,900]]}});
   }));
-  assert.equal(response.status,200);assert.equal(query.expectedGeneration,77);assert.deepEqual(query.parameters,{capture_id:4731});
-  assert.deepEqual(await response.json(),{observedGeneration:77,capture:{...item,distance:null}});
+  assert.equal(response.status,200);assert.equal(query.expectedGeneration,undefined);assert.deepEqual(query.parameters,{capture_id:4731});
+  assert.deepEqual(await response.json(),{observedGeneration:78,capture:{...item,distance:null}});
 });
 
 test("focus descriptor never substitutes a different capture or ignores generation failures",async()=>{
