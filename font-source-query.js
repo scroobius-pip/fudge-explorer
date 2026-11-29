@@ -20,20 +20,8 @@ selected_release[release_id, revision, authoritative_url,
   authoritative_url = get(payload, 2),
   release_recorded_at = get(payload, 3)
 
-latest_trait[sha, face, coords, latest_by(choice)] :=
-  *primary_font_face_trait_observation{
-    id: trait_id,
-    content_sha256: sha,
-    face_index: face,
-    variation_coordinates: coords,
-    weight_class: weight,
-    width_class: width,
-    slant,
-    observed_at
-  },
-  choice = [[weight, width, slant, observed_at], [observed_at, trait_id]]
-
-source_choice[smallest_by(choice)] :=
+family_file[release_id, revision, authoritative_url, release_recorded_at,
+            upstream_path, sha, byte_length, face, coords] :=
   selected_release[release_id, revision, authoritative_url,
     release_recorded_at],
   *primary_font_artifact{
@@ -56,7 +44,25 @@ source_choice[smallest_by(choice)] :=
   *primary_font_logical_face{
     logical_face_id: logical_face,
     family_id: $family_id
+  }
+
+latest_trait[sha, face, coords, latest_by(choice)] :=
+  family_file[_, _, _, _, _, sha, _, face, coords],
+  *primary_font_face_trait_observation{
+    id: trait_id,
+    content_sha256: sha,
+    face_index: face,
+    variation_coordinates: coords,
+    weight_class: weight,
+    width_class: width,
+    slant,
+    observed_at
   },
+  choice = [[weight, width, slant, observed_at], [observed_at, trait_id]]
+
+source_choice[smallest_by(choice)] :=
+  family_file[release_id, revision, authoritative_url, release_recorded_at,
+            upstream_path, sha, byte_length, face, coords],
   latest_trait[sha, face, coords, traits],
   traits != null,
   weight = get(traits, 0),

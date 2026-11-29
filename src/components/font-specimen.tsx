@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { CATALOG_GENERATION } from "@/lib/fudge/catalog";
 import { cssFont } from "@/lib/fudge/fonts";
 
 export const FONT_PANGRAM = "Hamburgefontsiv 0123456789";
@@ -47,7 +46,7 @@ function loadDirectFont(
   const pending = directFontLoads.get(key);
   if (pending) return pending;
   const request = fetch(
-    `/v1/family-font-source?familyId=${familyId}&generation=${CATALOG_GENERATION}`,
+    `/v1/family-font-source?familyId=${familyId}`,
     { headers: { accept: "application/json" }, credentials: "same-origin" },
   )
     .then(async (response) => {

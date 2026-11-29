@@ -95,7 +95,7 @@ test("loads an exact focus descriptor from the current corpus, whichever generat
 test("focus descriptor never substitutes a different capture or ignores generation failures",async()=>{
   const conflict=await worker.fetch(new Request("https://proxy.test/v1/capture?captureId=4731&generation=77"),env(async()=>Response.json({code:"corpus_generation_changed"},{status:409})));
   assert.equal(conflict.status,409);
-  assert.equal((await worker.fetch(new Request("https://proxy.test/v1/capture?captureId=4731"),env(async()=>{throw Error();}))).status,400);
+  assert.equal((await worker.fetch(new Request("https://proxy.test/v1/capture?captureId=4731&generation=0"),env(async()=>{throw Error();}))).status,400);
 });
 
 test('scoped suggestions transport complete native scope and reject malformed groups',async()=>{

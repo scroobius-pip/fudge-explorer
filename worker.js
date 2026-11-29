@@ -401,8 +401,7 @@ async function explorerSuggestions(request, env) {
 
 async function captureDescriptor(url, request, env) {
   const captureId = positiveQueryInteger(url.searchParams.get("captureId"));
-  const generation = positiveQueryInteger(url.searchParams.get("generation"));
-  if (hasUnknownParameters(url, ["captureId", "generation"]) || !captureId || !generation) {
+  if (hasUnknownParameters(url, ["captureId", "generation"]) || !captureId || !hasValidCatalogueVersion(url)) {
     return json({error:"invalid_capture_request"}, 400, {}, request, env);
   }
   try {
@@ -716,8 +715,7 @@ async function captureEvidence(url, request, env) {
     return json({ error: "invalid_evidence_request" }, 400, {}, request, env);
   }
   const captureId = positiveQueryInteger(url.searchParams.get("captureId"));
-  const generation = positiveQueryInteger(url.searchParams.get("generation"));
-  if (!captureId || !generation) {
+  if (!captureId || !hasValidCatalogueVersion(url)) {
     return json({ error: "invalid_evidence_request" }, 400, {}, request, env);
   }
   try {
@@ -759,11 +757,10 @@ async function termValues(url, request, env) {
     return json({ error: "invalid_evidence_request" }, 400, {}, request, env);
   }
   const termId = url.searchParams.get("termId");
-  const generation = positiveQueryInteger(url.searchParams.get("generation"));
   if (
     typeof termId !== "string" ||
     !/^[A-Za-z0-9._:-]{1,200}$/.test(termId) ||
-    !generation
+    !hasValidCatalogueVersion(url)
   ) {
     return json({ error: "invalid_evidence_request" }, 400, {}, request, env);
   }
@@ -813,11 +810,10 @@ async function relationColumns(url, request, env) {
     return json({ error: "invalid_evidence_request" }, 400, {}, request, env);
   }
   const relation = url.searchParams.get("relation");
-  const generation = positiveQueryInteger(url.searchParams.get("generation"));
   if (
     typeof relation !== "string" ||
     !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(relation) ||
-    !generation
+    !hasValidCatalogueVersion(url)
   ) {
     return json({ error: "invalid_evidence_request" }, 400, {}, request, env);
   }
@@ -870,8 +866,7 @@ async function familyFontSource(url, request, env) {
     );
   }
   const familyId = positiveQueryInteger(url.searchParams.get("familyId"));
-  const generation = positiveQueryInteger(url.searchParams.get("generation"));
-  if (!familyId || !generation) {
+  if (!familyId || !hasValidCatalogueVersion(url)) {
     return json(
       { error: "invalid_font_source_request" },
       400,
@@ -917,7 +912,9 @@ async function familyFontSource(url, request, env) {
       return json(
         { observedGeneration, familyId, source },
         200,
-        { "cache-control": "private, max-age=60" },
+        // The answer changes only when font records do, such as after a Google Fonts import. A day-old one still
+        // works, because its URL names an exact revision. The website's edge cache shares public answers.
+        { "cache-control": "public, max-age=3600, s-maxage=86400" },
         request,
         env,
       );
@@ -943,8 +940,7 @@ async function capturedFont(url, request, env) {
   const observationIndex = nonnegativeQueryInteger(
     url.searchParams.get("observationIndex"),
   );
-  const generation = positiveQueryInteger(url.searchParams.get("generation"));
-  if (!captureId || observationIndex === null || !generation) {
+  if (!captureId || observationIndex === null || !hasValidCatalogueVersion(url)) {
     return json(
       { error: "invalid_captured_font_request" },
       400,
@@ -1085,9 +1081,8 @@ async function capturedFontSimilarity(url, request, env) {
   const observationIndex = nonnegativeQueryInteger(
     url.searchParams.get("observationIndex"),
   );
-  const generation = positiveQueryInteger(url.searchParams.get("generation"));
   const limit = boundedQueryInteger(url.searchParams.get("limit"), 8, 1, 20);
-  if (!captureId || observationIndex === null || !generation || !limit) {
+  if (!captureId || observationIndex === null || !hasValidCatalogueVersion(url) || !limit) {
     return json({ error: "invalid_similarity_request" }, 400, {}, request, env);
   }
 
@@ -1156,9 +1151,8 @@ async function familyFontUsage(url, request, env) {
     );
   }
   const familyId = positiveQueryInteger(url.searchParams.get("familyId"));
-  const generation = positiveQueryInteger(url.searchParams.get("generation"));
   const limit = boundedQueryInteger(url.searchParams.get("limit"), 100, 1, 200);
-  if (!familyId || !generation || !limit) {
+  if (!familyId || !hasValidCatalogueVersion(url) || !limit) {
     return json(
       { error: "invalid_family_font_usage_request" },
       400,
@@ -1217,9 +1211,8 @@ async function fontSimilarity(url, request, env) {
     return json({ error: "invalid_similarity_request" }, 400, {}, request, env);
   }
   const familyId = positiveQueryInteger(url.searchParams.get("familyId"));
-  const generation = positiveQueryInteger(url.searchParams.get("generation"));
   const limit = boundedQueryInteger(url.searchParams.get("limit"), 8, 1, 20);
-  if (!familyId || !generation || !limit) {
+  if (!familyId || !hasValidCatalogueVersion(url) || !limit) {
     return json({ error: "invalid_similarity_request" }, 400, {}, request, env);
   }
 
@@ -1285,9 +1278,8 @@ async function captureSimilarity(url, request, env) {
     return json({ error: "invalid_similarity_request" }, 400, {}, request, env);
   }
   const captureId = positiveQueryInteger(url.searchParams.get("captureId"));
-  const generation = positiveQueryInteger(url.searchParams.get("generation"));
   const limit = boundedQueryInteger(url.searchParams.get("limit"), 100, 1, 100);
-  if (!captureId || !generation || !limit) {
+  if (!captureId || !hasValidCatalogueVersion(url) || !limit) {
     return json({ error: "invalid_similarity_request" }, 400, {}, request, env);
   }
 
@@ -1685,6 +1677,15 @@ function isVector(value, dimensions) {
     value.values.length === dimensions &&
     value.values.every(Number.isFinite),
   );
+}
+
+/**
+ * Detail and similarity routes read the current corpus, so the page's catalogue version is optional and only a
+ * malformed one is refused. Sending one still gives a newer catalogue its own browser cache entry.
+ */
+function hasValidCatalogueVersion(url) {
+  const version = url.searchParams.get("generation");
+  return version === null || positiveQueryInteger(version) !== null;
 }
 
 function positiveQueryInteger(value) {

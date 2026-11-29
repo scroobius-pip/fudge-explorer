@@ -171,7 +171,6 @@ export const PIN_IDS = new Set(captures.map((capture) => String(capture.id)));
 export const MOTION_IDS = new Set(Object.keys(motion));
 export const MOTION_COUNT = MOTION_IDS.size;
 export const CAPTURE_COUNT = captures.length;
-export const CATALOG_GENERATION = data.generation;
 
 const embeddings = data.embeddingNeighbors ?? {};
 const pageVideo = data.pageVideo ?? {};

@@ -46,8 +46,12 @@ GET /v1/relation-columns?relation=capture&generation=70715
 GET /v1/media/10445
 ```
 
-Similarity and detail routes accept the bundle's `observed_generation` to
-identify the requesting catalogue. It is not used as a global database fence.
+On similarity and detail routes, `generation` is optional. A page may send its
+bundle's `observed_generation`, so a newer catalogue gets its own browser cache
+entry. It is not used as a global database fence, and a malformed one is
+refused. `phase=details` still needs one, because it names the bundle to send.
+`/v1/family-font-source` answers are public and don't depend on it, so leave it
+out there: each version would be cached separately.
 Font targets use exact catalogue IDs. Capture results use the target capture's
 stored vector from the active screenshot index. These lookups are also
 unfenced, so a follow-up read may observe a newer corpus revision. Distances

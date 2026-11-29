@@ -1215,6 +1215,78 @@ test("rejects malformed similarity requests before querying", async () => {
   assert.equal(calls, 0);
 });
 
+// None of these routes reads the catalogue version, so a page that has no catalogue need not send one.
+const VERSION_OPTIONAL = [
+  "/v1/capture?captureId=9367",
+  "/v1/capture-evidence?captureId=9367",
+  "/v1/term-values?termId=typography.role.body",
+  "/v1/relation-columns?relation=capture",
+  "/v1/family-font-source?familyId=2780",
+  "/v1/captured-font?captureId=9367&observationIndex=0",
+  "/v1/similar-captured-fonts?captureId=9367&observationIndex=0",
+  "/v1/family-font-usage?familyId=109",
+  "/v1/similar-fonts?familyId=109",
+  "/v1/similar-captures?captureId=9367",
+];
+
+for (const path of VERSION_OPTIONAL) {
+  test(`answers ${path.split("?")[0]} without a catalogue version, and refuses a malformed one`, async () => {
+    let queries = 0;
+    const env = serviceEnv(async () => {
+      queries += 1;
+      return Response.json({ code: "corpus_unavailable" }, { status: 503 });
+    });
+    const without = await worker.fetch(new Request(`https://proxy.test${path}`), env);
+    assert.notEqual(without.status, 400);
+    assert.equal(queries, 1);
+
+    for (const version of ["0", "-1", "1.5", "latest", ""]) {
+      const malformed = await worker.fetch(new Request(`https://proxy.test${path}&generation=${version}`), env);
+      assert.equal(malformed.status, 400, version);
+    }
+    assert.equal(queries, 1);
+  });
+}
+
+test("still needs a version to choose which details bundle to send", async () => {
+  const response = await worker.fetch(
+    new Request("https://phase-missing.test/v1/query?phase=details"),
+    serviceEnv(async () => { throw new Error("must not query"); }),
+  );
+  assert.equal(response.status, 400);
+});
+
+test("lets visitors share a family font source, and keeps errors out of caches", async () => {
+  const headers = ["source_adapter_id", "upstream_release_id", "upstream_revision", "authoritative_url",
+    "release_recorded_at", "upstream_path", "content_sha256", "byte_length", "face_index",
+    "variation_coordinates", "weight_class", "width_class", "slant", "trait_observed_at"];
+  const found = await worker.fetch(
+    new Request("https://proxy.test/v1/family-font-source?familyId=999"),
+    serviceEnv(async () => queryResponse(headers, [])),
+  );
+  assert.equal(found.status, 200);
+  assert.equal(found.headers.get("cache-control"), "public, max-age=3600, s-maxage=86400");
+
+  const failed = await worker.fetch(
+    new Request("https://proxy.test/v1/family-font-source?familyId=999"),
+    serviceEnv(async () => Response.json({ code: "corpus_unavailable" }, { status: 503 })),
+  );
+  assert.ok(failed.status >= 500);
+  assert.equal(failed.headers.get("cache-control"), "no-store");
+});
+
+test("reads font traits only for the chosen family's files", async () => {
+  let script;
+  await worker.fetch(
+    new Request("https://proxy.test/v1/family-font-source?familyId=2780"),
+    serviceEnv(async (request) => {
+      ({ script } = await request.json());
+      return Response.json({ code: "corpus_unavailable" }, { status: 503 });
+    }),
+  );
+  assert.match(script, /latest_trait\[[^\]]*\] :=\s+family_file\[/);
+});
+
 test("rejects malformed family font source requests before querying", async () => {
   let calls = 0;
   const env = serviceEnv(async () => {
