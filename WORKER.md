@@ -41,8 +41,6 @@ GET /v1/similar-fonts?familyId=109&generation=70715&limit=8
 GET /v1/similar-captures?captureId=9367&generation=70715&limit=12
 GET /v1/capture?captureId=10445&generation=70715
 GET /v1/capture-evidence?captureId=10445&generation=70715
-GET /v1/term-values?termId=typography.role.body&generation=70715
-GET /v1/relation-columns?relation=capture&generation=70715
 GET /v1/media/10445
 ```
 
